@@ -2,6 +2,7 @@ import hashlib
 import sqlite3
 import os
 import threading
+import unicodedata
 from pathlib import Path
 import chromadb
 from src.ingestion.extractor import PDFExtractor
@@ -74,7 +75,8 @@ class IngestionPipeline:
             try:
                 fhash = self._file_hash(pdf)
                 # O nome da pasta imediatamente acima do PDF é tratado como 'disciplina'
-                discipline = pdf.parent.name
+                # macOS pode entregar o nome em NFD; o índice grava sempre NFC.
+                discipline = unicodedata.normalize("NFC", pdf.parent.name)
                 
                 if not force and self._already_indexed(fhash):
                     skipped += 1

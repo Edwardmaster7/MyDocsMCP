@@ -1,7 +1,15 @@
 import os
+import unicodedata
 import chromadb
 from src.ingestion.embedder import LocalEmbedder
 from src.config import CHROMA_DIR, log_stderr
+
+
+def _discipline_filter(discipline: str) -> dict:
+    # Chroma compares exact strings, and the index holds both NFC and NFD names.
+    forms = {discipline} | {unicodedata.normalize(f, discipline) for f in ("NFC", "NFD")}
+    return {"discipline": {"$in": list(forms)}}
+
 
 class SemanticSearcher:
     def __init__(self):
@@ -25,7 +33,7 @@ class SemanticSearcher:
             
             where_clause = None
             if filter_discipline:
-                where_clause = {"discipline": filter_discipline}
+                where_clause = _discipline_filter(filter_discipline)
                 
             results = self.collection.query(
                 query_embeddings=[query_embedding],
@@ -70,7 +78,7 @@ class SemanticSearcher:
         if not self.collection:
              return "Database not initialized"
              
-        where_clause = {"discipline": discipline} if discipline else None
+        where_clause = _discipline_filter(discipline) if discipline else None
         
         # We fetch all unique filenames. To do this efficiently we just need the metadatas.
         # Note: A real implementation might use the sqlite db for this, as it's faster.
@@ -90,7 +98,8 @@ class SemanticSearcher:
                        break
                   for meta in metadatas:
                        if meta and 'filename' in meta:
-                            unique_docs.add(f"{meta.get('discipline', '?')}/{meta['filename']}")
+                            path = f"{meta.get('discipline', '?')}/{meta['filename']}"
+                            unique_docs.add(unicodedata.normalize("NFC", path))
                   if len(metadatas) < page_size:
                        break
                   offset += page_size
