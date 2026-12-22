@@ -76,15 +76,28 @@ class SemanticSearcher:
         # Note: A real implementation might use the sqlite db for this, as it's faster.
         # For simplicity, we query a subset of Chroma DB.
         try:
-             results = self.collection.get(where=where_clause, include=["metadatas"])
-             if not results or not results['metadatas']:
+             # Read in pages: fetching everything at once exceeds SQLite's limit of
+             # 32766 variables per query on large collections.
+             page_size = 5000
+             offset = 0
+             unique_docs = set()
+             while True:
+                  results = self.collection.get(
+                      where=where_clause, include=["metadatas"], limit=page_size, offset=offset
+                  )
+                  metadatas = results['metadatas'] if results else None
+                  if not metadatas:
+                       break
+                  for meta in metadatas:
+                       if meta and 'filename' in meta:
+                            unique_docs.add(f"{meta.get('discipline', '?')}/{meta['filename']}")
+                  if len(metadatas) < page_size:
+                       break
+                  offset += page_size
+                  
+             if offset == 0 and not metadatas:
                  return "No documents indexed yet."
                  
-             unique_docs = set()
-             for meta in results['metadatas']:
-                  if meta and 'filename' in meta:
-                       unique_docs.add(f"{meta.get('discipline', '?')}/{meta['filename']}")
-                       
              if not unique_docs:
                  return "No documents found."
                  
