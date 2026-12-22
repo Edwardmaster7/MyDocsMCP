@@ -1,6 +1,7 @@
 import hashlib
 import sqlite3
 import os
+import threading
 from pathlib import Path
 import chromadb
 from src.ingestion.extractor import PDFExtractor
@@ -26,11 +27,14 @@ class IngestionPipeline:
         self.chunker = ParentChildChunker()
         self.embedder = LocalEmbedder()
         
+        # Ingestion runs from the background, watcher and MCP tool threads.
+        self._ingest_lock = threading.Lock()
+        
         self._init_metadata_db()
 
     def _init_metadata_db(self):
         self.db_path = self.metadata_dir / "ingestion.db"
-        self.conn = sqlite3.connect(str(self.db_path))
+        self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         cursor = self.conn.cursor()
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS indexed_files (
@@ -57,6 +61,11 @@ class IngestionPipeline:
         self.conn.commit()
 
     def ingest(self, base_path=None, force=False):
+        # The SQLite connection is shared across threads, so runs must not overlap.
+        with self._ingest_lock:
+            return self._ingest(base_path, force)
+
+    def _ingest(self, base_path=None, force=False):
         root = Path(base_path) if base_path else self.pdf_dir
         new, skipped, errors = 0, 0, 0
         
