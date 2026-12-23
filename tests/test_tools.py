@@ -1,6 +1,84 @@
+import unicodedata
+
 import chromadb
 import pytest
 from src.retrieval.searcher import SemanticSearcher
+
+
+def nfc(text):
+    return unicodedata.normalize("NFC", text)
+
+
+def nfd(text):
+    return unicodedata.normalize("NFD", text)
+
+
+DISCIPLINE = "MOD4 - Avaliação e Observabilidade em LLMOps"
+FILENAME = "Avaliação.pdf"
+
+# (chunk text, Unicode form of the stored metadata, filename)
+STORED = {
+    "nfd_only": [("nfd chunk", nfd, FILENAME)],
+    "mixed": [
+        ("nfd chunk", nfd, FILENAME),
+        ("nfc chunk", nfc, FILENAME),
+        ("nfc other file", nfc, "extra.pdf"),
+    ],
+}
+
+
+@pytest.fixture(params=STORED)
+def stored(request, data_dirs):
+    """An index written before the fix: a searcher plus the chunks of DISCIPLINE."""
+    chunks = STORED[request.param]
+    chroma = chromadb.PersistentClient(path=str(data_dirs / "chroma"))
+    col = chroma.get_or_create_collection("fiap_pdfs")
+    col.upsert(
+        ids=[text for text, _, _ in chunks] + ["unrelated"],
+        embeddings=[[0.1] * 384] * (len(chunks) + 1),
+        documents=[text for text, _, _ in chunks] + ["unrelated"],
+        metadatas=[
+            {"filename": form(filename), "discipline": form(DISCIPLINE), "page": 1}
+            for _, form, filename in chunks
+        ]
+        + [{"filename": "other.pdf", "discipline": "other", "page": 1}],
+    )
+    return SemanticSearcher(), chunks
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("form", [nfc, nfd])
+async def test_search_matches_discipline_in_any_form(stored, form):
+    searcher, chunks = stored
+
+    results = await searcher.search("q", top_k=10, filter_discipline=form(DISCIPLINE))
+
+    assert sorted(r["text"] for r in results) == sorted(text for text, _, _ in chunks)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("form", [nfc, nfd])
+async def test_list_documents_matches_discipline_in_any_form(stored, form):
+    searcher, chunks = stored
+    expected = sorted({f"{nfc(DISCIPLINE)}/{nfc(name)}" for _, _, name in chunks})
+
+    filtered = await searcher.list_documents(form(DISCIPLINE))
+    assert filtered.splitlines()[1:] == expected
+
+    unfiltered = await searcher.list_documents()
+    assert unfiltered.splitlines()[1:] == expected + ["other/other.pdf"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("form", [nfc, nfd])
+async def test_cross_search_matches_discipline_in_any_form(stored, form):
+    searcher, chunks = stored
+
+    output = await searcher.cross_search("q", [form(DISCIPLINE)], 10)
+
+    for text, _, _ in chunks:
+        assert f"\n{text}\n" in output
+    assert "unrelated" not in output
 
 
 @pytest.fixture

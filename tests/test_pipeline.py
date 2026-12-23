@@ -1,4 +1,5 @@
 import threading
+import unicodedata
 
 import fitz
 import pytest
@@ -37,3 +38,16 @@ def test_ingest_from_another_thread(pipeline, sample_pdf):
     thread.join()
 
     assert results == [{"new": 1, "skipped": 0, "errors": 0}]
+
+
+def test_ingest_from_nfd_folder_stores_discipline_in_nfc(pipeline, sample_pdf):
+    name = "MOD4 - Avaliação e Observabilidade em LLMOps"
+    nfc, nfd = (unicodedata.normalize(form, name) for form in ("NFC", "NFD"))
+    assert nfc != nfd
+    folder = sample_pdf.parent.rename(sample_pdf.parent.with_name(nfd))
+    assert next(folder.parent.iterdir()).name == nfd  # the disk really holds NFD
+
+    assert pipeline.ingest() == {"new": 1, "skipped": 0, "errors": 0}
+
+    metadatas = pipeline.collection.get(include=["metadatas"])["metadatas"]
+    assert {meta["discipline"] for meta in metadatas} == {nfc}
